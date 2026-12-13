@@ -2,6 +2,16 @@
 
 All notable changes to the EpochDB Distributed Server project will be documented in this file.
 
+## [0.17.0] - 2026-12-13
+### Added
+- **Cross-shard multi-hop bridge expansion**: coordinator `/multi_hop` extracts novel bridge entities from Round 1 hits and fans out a bounded follow-up hop across shards when `hops > 1` on multi-shard clusters.
+- **Query embedding LRU cache**: `EpochEmbedderAdapter` caches single-string query embeddings (`EPOCHDB_QUERY_EMBED_CACHE_SIZE`, default 2048) to skip redundant transformer passes on repeated queries.
+
+### Changed
+- **Core engine**: requires `epochdb >= 1.15.0` (4× faster search, hub-aware multi-hop beam search, cold-tier caching, and higher official benchmark recall).
+- **Parallel wildcard `/query`**: wildcard namespace fan-out now executes concurrently via `asyncio.gather` instead of sequentially.
+- **Bounded read cache**: caps `LOCAL_READ_CACHE` to 512 entries per tenant/namespace and enforces `COORDINATOR_QUERY_TIMEOUT` on `/multi_hop`.
+
 ## [Unreleased]
 ### Changed
 - **Core engine**: requires `epochdb >= 1.14.2` (hard-delete compaction/SQL hide, filter validation, cold-tier update newest-version, context_window isolation, BM25 facet eligibility).

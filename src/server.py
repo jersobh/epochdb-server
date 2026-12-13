@@ -13,7 +13,7 @@ import time
 import fnmatch
 import concurrent.futures
 import numpy as np
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional, Union, Tuple, Set
 
@@ -36,6 +36,9 @@ class EpochEmbedderAdapter:
         self.model = model
         self.dim = dim
         self.model_name = model_name
+        self._query_cache: OrderedDict[Tuple[str, Optional[int], Optional[str], Optional[str]], np.ndarray] = OrderedDict()
+        self._query_cache_max = int(os.getenv("EPOCHDB_QUERY_EMBED_CACHE_SIZE", "2048"))
+        self._query_cache_lock = __import__("threading").Lock()
         self._verify_pooling()
 
     def _verify_pooling(self):
@@ -99,6 +102,20 @@ class EpochEmbedderAdapter:
         **kwargs
     ) -> np.ndarray:
         target_dim = truncate_dim or self.dim
+        use_cache = (
+            is_query
+            and normalize_embeddings
+            and isinstance(text, str)
+            and self._query_cache_max > 0
+        )
+        cache_key = (text, target_dim, prompt_name, prompt) if use_cache else None
+        if use_cache and cache_key is not None:
+            with self._query_cache_lock:
+                cached = self._query_cache.get(cache_key)
+                if cached is not None:
+                    self._query_cache.move_to_end(cache_key)
+                    return cached.copy()
+
         dim_fn = getattr(self.model, "get_embedding_dimension", None) or getattr(self.model, "get_sentence_embedding_dimension", None)
         native_dim = dim_fn() if callable(dim_fn) else None
 
@@ -139,7 +156,13 @@ class EpochEmbedderAdapter:
             return v
 
         if isinstance(text, str):
-            return _post_process(res)
+            out = _post_process(res)
+            if use_cache and cache_key is not None:
+                with self._query_cache_lock:
+                    if len(self._query_cache) >= self._query_cache_max:
+                        self._query_cache.popitem(last=False)
+                    self._query_cache[cache_key] = out.copy()
+            return out
         return np.array([_post_process(v) for v in res], dtype=np.float32)
 
     def encode_batch(self, texts: List[str], is_query: bool = False, **kwargs) -> np.ndarray:
@@ -341,7 +364,7 @@ except ImportError:
 # Export variables for backward compatibility and tests
 API_KEY = os.getenv("API_KEY")
 INTERNAL_AUTH_TOKEN = os.getenv("INTERNAL_AUTH_TOKEN")
-SERVER_VERSION = "0.16.1"
+SERVER_VERSION = "0.17.0"
 # Coordinator→shard HTTP timeout. Embeddings on small VPS CPUs often exceed 30s
 # under concurrent ingest; default matches gunicorn --timeout 120.
 # Bound coordinator waits so chat/recommend clients (~15s) cannot hang for minutes
@@ -903,9 +926,14 @@ async def handle_cached_read(
     # Don't cache partial fan-out results: they would keep serving degraded
     # answers until the next write invalidation even after shards recover.
     if not (isinstance(res_data, dict) and res_data.get("partial")):
-        if ctx_key not in LOCAL_READ_CACHE:
-            LOCAL_READ_CACHE[ctx_key] = {}
-        LOCAL_READ_CACHE[ctx_key][etag] = res_data
+        ns_cache = LOCAL_READ_CACHE.get(ctx_key)
+        if ns_cache is None:
+            ns_cache = {}
+            LOCAL_READ_CACHE[ctx_key] = ns_cache
+        elif len(ns_cache) >= 512:
+            # Evict oldest entry to keep cache memory bounded
+            ns_cache.pop(next(iter(ns_cache)), None)
+        ns_cache[etag] = res_data
     response.headers["ETag"] = etag
     return res_data
 
@@ -2818,9 +2846,7 @@ async def query_memories(
                 except Exception as e:
                     logger.warning(f"Error pre-embedding query text: {e}")
 
-                all_results = []
-                seen_ids = set()
-                for ns in target_namespaces:
+                async def _query_one_ns(ns: str):
                     try:
                         active_db = await get_db_instance(ctx.tenant, ns)
                         query_kwargs = {
@@ -2837,34 +2863,39 @@ async def query_memories(
                             query_kwargs["cold_search_mode"] = payload.cold_search_mode
 
                         try:
-                            results = await active_db.query(**query_kwargs)
+                            return await active_db.query(**query_kwargs)
                         except TypeError:
                             query_kwargs.pop("expand_hops", None)
                             query_kwargs.pop("cold_search_mode", None)
-                            results = await active_db.query(**query_kwargs)
-
-                        for r in results:
-                            if r.id not in seen_ids:
-                                seen_ids.add(r.id)
-                                score = float(getattr(r, "score", 0.0))
-                                if score == 0.0 and q_emb is not None and q_emb.any() and hasattr(r, "_atom") and getattr(r._atom, "embedding", None) is not None and len(r._atom.embedding) > 0:
-                                    atom_emb = r._atom.embedding
-                                    min_len = min(len(atom_emb), len(q_emb))
-                                    score = float(np.dot(atom_emb[:min_len], q_emb[:min_len]) / (
-                                        np.linalg.norm(atom_emb[:min_len]) * np.linalg.norm(q_emb[:min_len]) + 1e-10
-                                    ))
-                                item_data = {
-                                    "id": r.id,
-                                    "text": r.text,
-                                    "metadata": r.metadata,
-                                    "created_at": r.created_at,
-                                    "score": score
-                                }
-                                if hasattr(r._atom, "memory_type") and r._atom.memory_type:
-                                    item_data["memory_type"] = r._atom.memory_type.value if hasattr(r._atom.memory_type, "value") else str(r._atom.memory_type)
-                                all_results.append(item_data)
+                            return await active_db.query(**query_kwargs)
                     except Exception as e:
                         logger.warning(f"Error querying namespace {ns}: {e}")
+                        return []
+
+                ns_batches = await asyncio.gather(*[_query_one_ns(ns) for ns in target_namespaces])
+                all_results = []
+                seen_ids = set()
+                for results in ns_batches:
+                    for r in results:
+                        if r.id not in seen_ids:
+                            seen_ids.add(r.id)
+                            score = float(getattr(r, "score", 0.0))
+                            if score == 0.0 and q_emb is not None and q_emb.any() and hasattr(r, "_atom") and getattr(r._atom, "embedding", None) is not None and len(r._atom.embedding) > 0:
+                                atom_emb = r._atom.embedding
+                                min_len = min(len(atom_emb), len(q_emb))
+                                score = float(np.dot(atom_emb[:min_len], q_emb[:min_len]) / (
+                                    np.linalg.norm(atom_emb[:min_len]) * np.linalg.norm(q_emb[:min_len]) + 1e-10
+                                ))
+                            item_data = {
+                                "id": r.id,
+                                "text": r.text,
+                                "metadata": r.metadata,
+                                "created_at": r.created_at,
+                                "score": score
+                            }
+                            if hasattr(r._atom, "memory_type") and r._atom.memory_type:
+                                item_data["memory_type"] = r._atom.memory_type.value if hasattr(r._atom.memory_type, "value") else str(r._atom.memory_type)
+                            all_results.append(item_data)
 
                 if payload.min_score > 0.0:
                     all_results = [r for r in all_results if r.get("score", 0.0) >= payload.min_score]
@@ -2983,7 +3014,8 @@ async def multi_hop(
                 client.post(
                     f"{node}/multi_hop",
                     json=forward_data,
-                    headers=get_forward_headers(ctx)
+                    headers=get_forward_headers(ctx),
+                    timeout=COORDINATOR_QUERY_TIMEOUT,
                 ) for node in target_nodes
             ]
             responses = await asyncio.gather(*tasks, return_exceptions=True)
@@ -3005,6 +3037,55 @@ async def multi_hop(
                 else:
                     failed_shards += 1
                     logger.error(f"Error querying multi_hop on shard {node}: {format_shard_error(resp)}")
+
+            # Cross-shard bridge hop: if multi-shard and hops > 1, propagate
+            # novel bridge entities discovered in Round 1 to all shards.
+            if payload.hops > 1 and len(target_nodes) > 1 and all_results:
+                query_lower = query_text.lower()
+                bridge_entities: List[str] = []
+                seen_ents: Set[str] = set()
+                top_round1 = sorted(all_results, key=lambda x: x.get("score", 0.0), reverse=True)[:max(payload.k, 6)]
+                for m in top_round1:
+                    for triple in (m.get("triples") or []):
+                        if not isinstance(triple, (list, tuple)) or len(triple) < 3:
+                            continue
+                        for ent in (str(triple[0]).strip(), str(triple[2]).strip()):
+                            ent_l = ent.lower()
+                            if len(ent) >= 3 and ent_l not in query_lower and ent_l not in seen_ents:
+                                seen_ents.add(ent_l)
+                                bridge_entities.append(ent)
+                                if len(bridge_entities) >= 8:
+                                    break
+                        if len(bridge_entities) >= 8:
+                            break
+                    if len(bridge_entities) >= 8:
+                        break
+
+                if bridge_entities:
+                    bridge_query = f"{query_text} {' '.join(bridge_entities)}"
+                    hop2_data = dict(forward_data)
+                    hop2_data["text"] = bridge_query
+                    hop2_data["query"] = bridge_query
+                    hop2_data["hops"] = max(1, payload.hops - 1)
+                    hop2_tasks = [
+                        client.post(
+                            f"{node}/multi_hop",
+                            json=hop2_data,
+                            headers=get_forward_headers(ctx),
+                            timeout=COORDINATOR_QUERY_TIMEOUT,
+                        ) for node in target_nodes
+                    ]
+                    hop2_resps = await asyncio.gather(*hop2_tasks, return_exceptions=True)
+                    for node, resp in zip(target_nodes, hop2_resps):
+                        if isinstance(resp, httpx.Response) and resp.status_code == 200:
+                            data = resp.json()
+                            for m in (data.get("memories") or data.get("results") or []):
+                                mid = m.get("id")
+                                if mid and mid not in seen_ids:
+                                    seen_ids.add(mid)
+                                    m_copy = dict(m)
+                                    m_copy["score"] = float(m_copy.get("score", 0.0)) * 0.85
+                                    all_results.append(m_copy)
 
             all_results.sort(key=lambda x: x.get("score", 0.0), reverse=True)
             result = {
@@ -3031,8 +3112,8 @@ async def multi_hop(
                 formatted = []
                 for r in results:
                     atom_dict = r._atom.to_dict()
-                    if hasattr(r, "score"):
-                        atom_dict["score"] = float(r.score)
+                    sc = float(getattr(r, "score", 0.0) or getattr(r._atom, "score", 0.0))
+                    atom_dict["score"] = sc
                     formatted.append(atom_dict)
                 return {"results": formatted, "memories": formatted}
             except Exception as e:
