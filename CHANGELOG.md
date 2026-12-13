@@ -2,7 +2,7 @@
 
 All notable changes to the EpochDB Distributed Server project will be documented in this file.
 
-## [0.17.0] - 2026-12-13
+## [0.17.2] - 2026-12-13
 ### Added
 - **Cross-shard multi-hop bridge expansion**: coordinator `/multi_hop` extracts novel bridge entities from Round 1 hits and fans out a bounded follow-up hop across shards when `hops > 1` on multi-shard clusters.
 - **Query embedding LRU cache**: `EpochEmbedderAdapter` caches single-string query embeddings (`EPOCHDB_QUERY_EMBED_CACHE_SIZE`, default 2048) to skip redundant transformer passes on repeated queries.
