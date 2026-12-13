@@ -2,6 +2,10 @@
 
 All notable changes to the EpochDB Distributed Server project will be documented in this file.
 
+## [0.17.3] - 2026-12-13
+### Changed
+- **Core engine**: requires `epochdb >= 1.15.1` (native GLiNER extraction support for `jersobh/epochdb-extractor` and session-cached extractor fallback).
+
 ## [0.17.2] - 2026-12-13
 ### Added
 - **Cross-shard multi-hop bridge expansion**: coordinator `/multi_hop` extracts novel bridge entities from Round 1 hits and fans out a bounded follow-up hop across shards when `hops > 1` on multi-shard clusters.
