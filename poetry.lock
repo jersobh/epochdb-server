@@ -721,14 +721,14 @@ all = ["adbc-driver-manager", "fsspec", "ipython", "numpy", "pandas", "pyarrow"]
 
 [[package]]
 name = "epochdb"
-version = "1.15.0"
+version = "1.15.1"
 description = "An agentic memory engine designed for lossless, tiered verbatim storage and multi-hop retrieval."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "epochdb-1.15.0-py3-none-any.whl", hash = "sha256:c572da7a45959f681533db7355d6a04a41d0f0ab495f0c976b11a2578e34a562"},
-    {file = "epochdb-1.15.0.tar.gz", hash = "sha256:42d237880d1e3ea52565cc8f80653379c375f04690becc7c84a9f0388b4d4a96"},
+    {file = "epochdb-1.15.1-py3-none-any.whl", hash = "sha256:471b8f96e67b263c572f15bee00e7b8bf5ce1d176b267d93a79005cad4212a96"},
+    {file = "epochdb-1.15.1.tar.gz", hash = "sha256:bc3bc1bb808d0d2aa3abadc6f48285f567c765b3d8b8030885b1d1884a3a8f00"},
 ]
 
 [package.dependencies]
@@ -749,7 +749,7 @@ all = ["duckdb (>=1.0.0)", "google-genai (>=2.8.0,<3.0.0)", "langgraph", "mcp[cl
 dev = ["duckdb (>=1.0.0)", "google-genai (>=2.8.0,<3.0.0)", "langgraph", "mcp[cli] (>=1.0.0)", "pytest", "pytest-cov", "sentence-transformers", "torch", "transformers (>=4.36.0)"]
 duckdb = ["duckdb (>=1.0.0)"]
 embeddings = ["sentence-transformers"]
-extraction = ["torch", "transformers (>=4.36.0)"]
+extraction = ["gliner (>=0.2.0)", "torch", "transformers (>=4.36.0)"]
 google = ["google-genai (>=2.8.0,<3.0.0)"]
 langgraph = ["langgraph"]
 mcp = ["mcp[cli] (>=1.0.0)"]
@@ -3919,4 +3919,4 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.15"
-content-hash = "5819066f1651f49fe74c9240ce258e0e9f7373309e8f27de4d9dc8720dfd9371"
+content-hash = "cbf79f8b167d0a8d7a7da29ea46b47cc5d06d3c7802c52882b4f4adaab975f42"

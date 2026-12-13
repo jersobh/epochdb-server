@@ -364,7 +364,7 @@ except ImportError:
 # Export variables for backward compatibility and tests
 API_KEY = os.getenv("API_KEY")
 INTERNAL_AUTH_TOKEN = os.getenv("INTERNAL_AUTH_TOKEN")
-SERVER_VERSION = "0.17.2"
+SERVER_VERSION = "0.17.3"
 # Coordinator→shard HTTP timeout. Embeddings on small VPS CPUs often exceed 30s
 # under concurrent ingest; default matches gunicorn --timeout 120.
 # Bound coordinator waits so chat/recommend clients (~15s) cannot hang for minutes
@@ -435,7 +435,7 @@ def _patch_epochdb_fact_extractor():
     try:
         import re
         from epochdb.core import fact_extractor as fe
-        if getattr(fe, "_causal_lm_patched", False):
+        if getattr(fe, "_causal_lm_patched", False) or hasattr(fe, "_SHARED_HF_MODELS"):
             return
 
         orig_load = fe.HuggingFaceFactExtractor._load
