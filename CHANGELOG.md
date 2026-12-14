@@ -2,6 +2,10 @@
 
 All notable changes to the EpochDB Distributed Server project will be documented in this file.
 
+## [0.17.4] - 2026-12-14
+### Changed
+- **Core engine**: requires `epochdb >= 1.15.2` (language-agnostic multilingual BM25 weighting with Unicode diacritic folding, ontology hub/typing-predicate filtering, and calibrated BM25/pin scoring to eliminate cross-shard false positives).
+
 ## [0.17.3] - 2026-12-13
 ### Changed
 - **Core engine**: requires `epochdb >= 1.15.1` (native GLiNER extraction support for `jersobh/epochdb-extractor` and session-cached extractor fallback).
