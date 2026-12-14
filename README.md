@@ -8,7 +8,7 @@
 
 **EpochDB Distributed Server** is an asynchronous, high-concurrency memory and vector database server designed for agentic workloads. Built on top of the core [EpochDB Agentic Memory Engine](https://github.com/jersobh/epochdb), it supports multi-node clustering with automatic horizontal sharding, consistent hashing write distribution, and direct prefix-based routing.
 
-**Current release:** `0.16.1` · requires core engine **`epochdb >= 1.14.2`** (hard-delete compaction, filter/context/facet retrieval fixes).
+**Current release:** `0.17.3` · requires core engine **`epochdb >= 1.15.1`** (4× faster search, hub-aware multi-hop beam search, cold-tier caching, native GLiNER extraction, and cross-shard multi-hop bridging).
 
 ---
 
@@ -463,18 +463,18 @@ if __name__ == "__main__":
 
 ## Performance & Load Testing
 
-### Engine retrieval (via EpochDB 1.14)
+### Engine retrieval (via EpochDB 1.15.1)
 
 Official-dataset scores measured on the core engine (same stack this server ships). Metric = gold answer / evidence turn in returned atoms — retrieval, not LLM-judged QA.
 
-| Benchmark | Metric | Score | Notes |
-|---|---|---:|---|
-| **LoCoMo-10** | recall@50 | **0.955** | 1472/1542 QA · seed 42 · v1.14 |
-| **ConvoMem** | recall@5 / @10 / @20 | **0.80 / 0.86 / 1.00** | n=50 · dual-turn · query decompose |
-| **LongMemEval_S** | recall@10 | **0.860** | last completed full suite |
-| **NIAH** | precision@3 | **1.000** | last completed full suite |
+| Benchmark | Workload | Metric | Score | Search Latency (mean / p95) |
+|---|---|---|---:|---:|
+| **LoCoMo-10** *(full official)* | 10 convs · 5,882 turns · 1,986 QA (1,540 answerable) | recall@10 | **0.941** (1,449/1,540) | **72.2 ms / 101.7 ms** |
+| **ConvoMem** *(Salesforce slice)* | 500 QA cases · dual-turn · query decompose | recall@5 | **0.898** (449/500) | **19.4 ms / 32.9 ms** |
+| **LongMemEval_S** *(official)* | 304 questions · ~48 sessions / ~115K tok each | recall@10 | **0.993** (302/304) | — |
+| **NIAH** *(full Inspect Evals grid)* | 15×15 = 225 trials (8K–120K tokens) | recall@5 | **1.000** (225/225) | **70.7 ms** *(19.8 ms p50)* |
 
-Earlier full-suite snapshot (same embedder/seed, pre-precision polish): LoCoMo recall@20 **0.863**, ConvoMem recall@10 **0.680**. Full logs: [epochdb/benchmark.md](https://github.com/jersobh/epochdb/blob/main/benchmark.md).
+Earlier v1.14 snapshot (same embedder/seed): LoCoMo recall@50 **0.955** (1472/1542), ConvoMem recall@5/@10/@20 **0.80 / 0.86 / 1.00** (`n=50`), LongMemEval_S recall@10 **0.860** (`n=50`). Full logs: [epochdb/benchmark.md](https://github.com/jersobh/epochdb/blob/main/benchmark.md).
 
 Coordinator knobs for large namespaces (`~1k+` atoms): `COORDINATOR_QUERY_TIMEOUT` / `COORDINATOR_GRAPH_TIMEOUT` (default **12s**), `MAX_QUERY_K` (default **50**).
 
